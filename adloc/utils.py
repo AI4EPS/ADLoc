@@ -328,9 +328,11 @@ def _one_thread_env():
 _WORKER = None  # (config, estimator) in each worker, set once by _init_worker
 
 
-def _init_worker(config, estimator, path):
+def _init_worker(shared, path):
     global _WORKER
     threadpool_limits(1)  # as _one_thread_env, for libraries already loaded
+    with open(shared, "rb") as f:
+        config, estimator = pickle.load(f)
     if path is not None:  # the tables, shared through the page cache rather than copied
         eikonal = {**estimator.eikonal, "tt": np.load(path, mmap_mode="r")}
         swap = lambda d: {k: eikonal if v is estimator.eikonal else v for k, v in d.items()}
@@ -358,10 +360,11 @@ def invert_location(picks, stations, config, estimator, events_init=None, iter=0
     events_inverted = []
     picks_inverted = []
     pbar = tqdm(total=num_events, desc=f"Iter {iter}")
-    # config and the estimator reach each worker once, through the initializer; the tables (MBs) through a
-    # memory-mapped file, since initializer data above the 64 KB pipe buffer make spawn start the workers one by one
+    # each worker reads config and the estimator once, from a file, and the tables (MBs) from a memory-mapped file:
+    # initializer data above the 64 KB pipe buffer make spawn start the workers one by one, and a region with
+    # thousands of stations is above it (grids and station depths)
     tmp = tempfile.TemporaryDirectory()
-    shared = (config, estimator, None)
+    setup, path = (config, estimator), None
     eikonal = estimator.eikonal
     if eikonal is not None:
         path = os.path.join(tmp.name, "tt.npy")
@@ -369,10 +372,12 @@ def invert_location(picks, stations, config, estimator, events_init=None, iter=0
         light = {k: v for k, v in eikonal.items() if k != "tt"}
         est = copy.copy(estimator)
         est.eikonal, est.config = light, {k: light if v is eikonal else v for k, v in estimator.config.items()}
-        shared = ({k: light if v is eikonal else v for k, v in config.items()}, est, path)
-    assert len(pickle.dumps(shared)) < 2**16, "spawn blocks on initializer data above the 64 KB pipe buffer"
+        setup = ({k: light if v is eikonal else v for k, v in config.items()}, est)
+    shared = os.path.join(tmp.name, "shared.pkl")
+    with open(shared, "wb") as f:
+        pickle.dump(setup, f)
     with _one_thread_env():
-        pool = mp.get_context("spawn").Pool(NCPU, initializer=_init_worker, initargs=shared)
+        pool = mp.get_context("spawn").Pool(NCPU, initializer=_init_worker, initargs=(shared, path))
     with tmp, pool:
         for idx_eve, picks_by_event in picks.groupby("idx_eve"):
             if config.get("proj") is None or events_init is None:
