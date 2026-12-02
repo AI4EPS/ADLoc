@@ -57,7 +57,7 @@ class ADLoc(BaseEstimator):
     def __sklearn_clone__(self):
         """RANSAC clones its estimator for every event, and sklearn's clone deep-copies the parameters: config and the
         travel-time tables (GBs for a large region, once per event and worker). The clone shares them; they are read only."""
-        return ADLoc(self.config, self.num_event, self.events.copy(), self.eikonal)
+        return ADLoc(self.config, self.num_event, None if self.events is None else self.events.copy(), self.eikonal)
 
     @staticmethod
     def l2_loss_grad(event, X, y, vel={0: 6.0, 1: 6.0 / 1.75}, eikonal=None, reduce_loss=False):

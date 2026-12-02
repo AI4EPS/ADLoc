@@ -63,7 +63,7 @@ def invert(picks, stations, config, estimator, event_index, event_init):
         """
         # n0 = np.sum(X[:, 1] == 0)  # P
         # n1 = np.sum(X[:, 1] == 1)  # S
-        if estimator.events[0][2] in estimator.bounds[2]:  # at a depth limit: the fit ran into it, so this sample does not give the depth
+        if estimator.events[0][2] < estimator.config["zlim_km"][0]:  # above the allowed depths (< 0 above sea level)
             return False
 
         if estimator.score(X, y) < config.get("ransac_min_r2", 0.5):
@@ -364,7 +364,7 @@ def invert_location(picks, stations, config, estimator, events_init=None, iter=0
     # initializer data above the 64 KB pipe buffer make spawn start the workers one by one, and a region with
     # thousands of stations is above it (grids and station depths)
     tmp = tempfile.TemporaryDirectory()
-    setup, path = (config, estimator), None
+    shared = (config, estimator, None)
     eikonal = estimator.eikonal
     if eikonal is not None:
         path = os.path.join(tmp.name, "tt.npy")
@@ -372,12 +372,11 @@ def invert_location(picks, stations, config, estimator, events_init=None, iter=0
         light = {k: v for k, v in eikonal.items() if k != "tt"}
         est = copy.copy(estimator)
         est.eikonal, est.config = light, {k: light if v is eikonal else v for k, v in estimator.config.items()}
-        setup = ({k: light if v is eikonal else v for k, v in config.items()}, est)
-    shared = os.path.join(tmp.name, "shared.pkl")
-    with open(shared, "wb") as f:
-        pickle.dump(setup, f)
+        shared = ({k: light if v is eikonal else v for k, v in config.items()}, est, path)
+    with open(os.path.join(tmp.name, "shared.pkl"), "wb") as f:
+        pickle.dump(shared[:2], f)
     with _one_thread_env():
-        pool = mp.get_context("spawn").Pool(NCPU, initializer=_init_worker, initargs=(shared, path))
+        pool = mp.get_context("spawn").Pool(NCPU, initializer=_init_worker, initargs=(f.name, shared[2]))
     with tmp, pool:
         for idx_eve, picks_by_event in picks.groupby("idx_eve"):
             if config.get("proj") is None or events_init is None:
