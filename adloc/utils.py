@@ -63,7 +63,7 @@ def invert(picks, stations, config, estimator, event_index, event_init):
         """
         # n0 = np.sum(X[:, 1] == 0)  # P
         # n1 = np.sum(X[:, 1] == 1)  # S
-        if estimator.events[0][2] in estimator.bounds[2]:  # at a depth limit: the fit ran into it, so this sample does not give the depth
+        if estimator.events[0][2] < estimator.config["zlim_km"][0]:  # above the allowed depths (< 0 above sea level)
             return False
 
         if estimator.score(X, y) < config.get("ransac_min_r2", 0.5):
@@ -328,9 +328,11 @@ def _one_thread_env():
 _WORKER = None  # (config, estimator) in each worker, set once by _init_worker
 
 
-def _init_worker(config, estimator, path):
+def _init_worker(shared, path):
     global _WORKER
     threadpool_limits(1)  # as _one_thread_env, for libraries already loaded
+    with open(shared, "rb") as f:
+        config, estimator = pickle.load(f)
     if path is not None:  # the tables, shared through the page cache rather than copied
         eikonal = {**estimator.eikonal, "tt": np.load(path, mmap_mode="r")}
         swap = lambda d: {k: eikonal if v is estimator.eikonal else v for k, v in d.items()}
@@ -358,8 +360,9 @@ def invert_location(picks, stations, config, estimator, events_init=None, iter=0
     events_inverted = []
     picks_inverted = []
     pbar = tqdm(total=num_events, desc=f"Iter {iter}")
-    # config and the estimator reach each worker once, through the initializer; the tables (MBs) through a
-    # memory-mapped file, since initializer data above the 64 KB pipe buffer make spawn start the workers one by one
+    # each worker reads config and the estimator once, from a file, and the tables (MBs) from a memory-mapped file:
+    # initializer data above the 64 KB pipe buffer make spawn start the workers one by one, and a region with
+    # thousands of stations is above it (grids and station depths)
     tmp = tempfile.TemporaryDirectory()
     shared = (config, estimator, None)
     eikonal = estimator.eikonal
@@ -370,9 +373,10 @@ def invert_location(picks, stations, config, estimator, events_init=None, iter=0
         est = copy.copy(estimator)
         est.eikonal, est.config = light, {k: light if v is eikonal else v for k, v in estimator.config.items()}
         shared = ({k: light if v is eikonal else v for k, v in config.items()}, est, path)
-    assert len(pickle.dumps(shared)) < 2**16, "spawn blocks on initializer data above the 64 KB pipe buffer"
+    with open(os.path.join(tmp.name, "shared.pkl"), "wb") as f:
+        pickle.dump(shared[:2], f)
     with _one_thread_env():
-        pool = mp.get_context("spawn").Pool(NCPU, initializer=_init_worker, initargs=shared)
+        pool = mp.get_context("spawn").Pool(NCPU, initializer=_init_worker, initargs=(f.name, shared[2]))
     with tmp, pool:
         for idx_eve, picks_by_event in picks.groupby("idx_eve"):
             if config.get("proj") is None or events_init is None:

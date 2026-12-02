@@ -413,10 +413,8 @@ class RANSACRegressor(
 
         random_state = check_random_state(self.random_state)
 
-        try:  # Not all estimator accept a random_state
+        if "random_state" in estimator.get_params(deep=False):  # not all estimators accept one; set_params' ValueError prints the estimator, its travel-time tables too: half of an event's time
             estimator.set_params(random_state=random_state)
-        except ValueError:
-            pass
 
         estimator_fit_has_sample_weight = has_fit_parameter(estimator, "sample_weight")
         estimator_name = type(estimator).__name__
