@@ -63,7 +63,7 @@ def invert(picks, stations, config, estimator, event_index, event_init):
         """
         # n0 = np.sum(X[:, 1] == 0)  # P
         # n1 = np.sum(X[:, 1] == 1)  # S
-        if estimator.events[0][2] < estimator.config["zlim_km"][0]:  # above the allowed depths (< 0 above sea level)
+        if estimator.events[0][2] in estimator.bounds[2]:  # at a depth limit: the fit ran into it, so this sample does not give the depth
             return False
 
         if estimator.score(X, y) < config.get("ransac_min_r2", 0.5):
@@ -219,18 +219,17 @@ def invert(picks, stations, config, estimator, event_index, event_init):
         amp = output[:, 1]
     else:
         tt = output[:, 0]
-    if has_amp:
-        score = estimator.score(
-            X[["idx_sta", "type", "score", "x_km", "y_km", "z_km"]].values[inlier_mask],
-            y=X[["t_s", "amp"]].values[inlier_mask],
-        )
-    else:
-        score = estimator.score(
-            X[["idx_sta", "type", "score", "x_km", "y_km", "z_km"]].values[inlier_mask], y=X[["t_s"]].values[inlier_mask]
-        )
+    ## The residual limit again, on the final location. RANSAC applies it at a trial location, then fits all the picks
+    ## that passed; that fit can end elsewhere (on the edge of the search box), with picks seconds off still marked as fitting.
+    residual = np.abs(X[["t_s", "amp"] if has_amp else ["t_s"]].values - output[:, : 1 + has_amp])
+    inlier_mask = inlier_mask & ~(residual > MAX_RESIDUAL).any(axis=-1)  # a missing (NaN) amplitude never rejects a pick
 
     inliers = X[inlier_mask]  # the picks that fit the location
     if is_event(inliers):
+        score = estimator.score(
+            inliers[["idx_sta", "type", "score", "x_km", "y_km", "z_km"]].values,
+            y=inliers[["t_s", "amp"] if has_amp else ["t_s"]].values,
+        )
         mean_residual_time = np.sum(np.abs(X["t_s"].values - tt) * inlier_mask) / np.sum(inlier_mask)
         if has_amp:
             mean_residual_amp = np.nanmean(np.abs(X["amp"].values - amp)[inlier_mask])  # over picks with an amplitude
