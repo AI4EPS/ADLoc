@@ -2,7 +2,7 @@ from setuptools import setup
 
 setup(
     name="ADLoc",
-    version="1.2.1.dev1",
+    version="1.2.1.dev3",
     long_description="ADLoc",
     long_description_content_type="text/markdown",
     packages=["adloc"],

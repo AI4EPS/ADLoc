@@ -98,3 +98,19 @@ def test_amplitudes_judge_only_with_use_amplitude_and_a_limit():
         assert kept["mask"].all() and abs(event.iloc[0].magnitude - 2.0) < 0.5  # no pick rejected; the magnitude is still given
     kept, _ = locate(amp, stations, {**config, "use_amplitude": True, "max_residual_amplitude": 1.0, "ransac_min_r2": 0})
     assert kept["mask"].sum() == len(amp) - 1
+
+
+def test_fitting_picks_are_within_the_limit_at_the_final_location():
+    """The residual limit holds at the location that is returned, not only at RANSAC's trial location: sources outside
+    the search box, which the final fit leaves on its edge."""
+    limit, kept = 0.5, 0
+    for seed in range(20):
+        picks, stations, config, _ = setup(seed=seed)
+        rng = np.random.default_rng(seed)
+        picks["phase_time"] += pd.to_timedelta(rng.uniform(0, 8, len(picks)) * (rng.random(len(picks)) < 0.4), unit="s")  # 40 % of picks late
+        picks_out, event = locate(picks, stations, {**config, "xlim_km": (-30, 0), "max_residual_time": limit})  # the source, x = 2 km, is outside
+        fit = picks_out[picks_out["mask"] == 1]
+        assert (fit["residual_time"].abs() <= limit).all()
+        assert event is None or event.iloc[0].num_picks == len(fit) >= 5
+        kept += event is not None
+    assert kept  # some of these are located
